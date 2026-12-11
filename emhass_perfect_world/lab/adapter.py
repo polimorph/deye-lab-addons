@@ -114,15 +114,22 @@ def slot_inputs(rows, start_epoch, n):
     return out
 
 
-def build_runtime(slots, soc_init, curtail_prev=False, perfect=True, haircut=0.0, soc_final=SOC_FINAL):
+def build_runtime(slots, soc_init, curtail_prev=False, perfect=True, haircut=0.0, soc_final=SOC_FINAL,
+                  prices=None, extra=None):
     """Payload ca MPC v4.5 de producție, dar cu PV/load REALE (perfect=True).
     Fără scalare PV și fără taxă de risc la export când perfect=True (acoperă eroarea de prognoză, inexistentă aici).
-    Returnează (runtime, curtail_state_after_first_slot)."""
+    `prices`: None = prețurile din arhivă (comportamentul de până acum); altfel listă (import, export, adj_import,
+    adj_export) pe slot, vezi `contract.plan_prices`. Curtailment-ul economic și haircut-ul se decid pe `export`, ajustarea
+    `adj_export` (cost de ciclare) se aplică după. `extra`: parametri de rulare EMHASS în plus (de ex. praguri SOC),
+    suprascriu cheile payload-ului. Returnează (runtime, curtail_state_after_first_slot)."""
     imp, exp, pv, load = [], [], [], []
     curtail = curtail_prev
     first_state = curtail_prev
     for i, r in enumerate(slots):
-        p_exp = float(r["ppc_export_price_ron_kwh"])
+        if prices is None:
+            p_imp, p_exp, adj_imp, adj_exp = float(r["ppc_import_price_ron_kwh"]), float(r["ppc_export_price_ron_kwh"]), 0.0, 0.0
+        else:
+            p_imp, p_exp, adj_imp, adj_exp = prices[i]
         # histerezis de curtailment economic, exact ca în producție
         if curtail:
             if p_exp >= CURTAIL_EXIT:
@@ -137,7 +144,9 @@ def build_runtime(slots, soc_init, curtail_prev=False, perfect=True, haircut=0.0
             p_emhass = round(p_exp - haircut, 9)
         else:
             p_emhass = p_exp
-        imp.append(round(float(r["ppc_import_price_ron_kwh"]), 9))
+        if adj_exp and not curtail:
+            p_emhass = round(p_emhass + adj_exp, 9)
+        imp.append(round(p_imp + adj_imp, 9))
         exp.append(p_emhass)
         pv.append(round(float(r["pv_actual_kwh"]) * KWH_TO_W, 3))
         load.append(round(float(r["load_kwh"]) * KWH_TO_W, 3))
@@ -154,6 +163,7 @@ def build_runtime(slots, soc_init, curtail_prev=False, perfect=True, haircut=0.0
         "soc_final": soc_final,
         "lp_solver_mip_rel_gap": 0,
     }
+    runtime.update(extra or {})
     return runtime, first_state
 
 

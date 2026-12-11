@@ -1,5 +1,5 @@
 name: EMHASS Perfect World (lab)
-version: "0.10.3"
+version: "0.11.0"
 slug: emhass_perfect_world
 description: Același EMHASS ca producția, rulat pe PV și consum perfecte, pentru scoreboard.
 url: https://github.com/polimorph/deye-lab-addons
@@ -23,6 +23,7 @@ options:
   backfill_days: 10
   chain_start: "2026-11-04T15:15:00+02:00"
   chain_every_seconds: 300
+  variants_budget_seconds: 240
   log_level: info
 schema:
   emhass_version: str
@@ -33,4 +34,5 @@ schema:
   backfill_days: int(1,10)
   chain_start: str
   chain_every_seconds: int(60,3600)
+  variants_budget_seconds: int(0,600)
   log_level: list(debug|info|warning|error)

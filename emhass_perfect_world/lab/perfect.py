@@ -103,8 +103,13 @@ def resolve_soc_final(soc_final, soc_init):
 
 
 async def advance(chain, archive, tz, solve_first_row, emhass_version, max_slots=60, log=None, row_extra=None,
-                  soc_final=adapter.SOC_FINAL):
-    """Rezolvă sloturile al căror orizont e acoperit de arhivă, în ordine. Returnează numărul de sloturi procesate."""
+                  soc_final=adapter.SOC_FINAL, pricer=None, on_slot=None, extra_runtime=None):
+    """Rezolvă sloturile al căror orizont e acoperit de arhivă, în ordine. Returnează numărul de sloturi procesate.
+    Hook-uri pentru variantele de planificator (toate opționale; fără ele comportamentul e cel de până acum):
+      pricer(slots, chain.state) -> (prices, meta): prețurile trimise la EMHASS (vezi adapter.build_runtime) și câmpuri
+          de diagnostic copiate în rând (regim estimat, prețul primului slot);
+      on_slot(chain.state, slot0, row): după realizarea slotului, înainte de salvare (acumulările lunii);
+      extra_runtime: parametri de rulare EMHASS în plus."""
     rows = []
     for d in archive.days():
         rows += archive.read_day(d)
@@ -124,8 +129,10 @@ async def advance(chain, archive, tz, solve_first_row, emhass_version, max_slots
             row = {"slot_start_epoch": s, "skipped": True, "reason": "ARCHIVE_GAP", "emhass_version": emhass_version}
         else:
             soc = min(max(chain.state["soc"], SOC_MIN), SOC_MAX)
+            prices, meta = pricer(slots, chain.state) if pricer else (None, {})
             runtime, latch = adapter.build_runtime(slots, soc, chain.state["curtail"], perfect=True,
-                                                soc_final=resolve_soc_final(soc_final, soc))
+                                                   soc_final=resolve_soc_final(soc_final, soc),
+                                                   prices=prices, extra=extra_runtime)
             first = await solve_first_row(runtime)
             row = realize(first, slots[0], soc)
             row.update(
@@ -133,8 +140,14 @@ async def advance(chain, archive, tz, solve_first_row, emhass_version, max_slots
                 horizon=len(slots), horizon_truncated=truncated, scored=not slots[0]["price_filled"],
                 soc_start=soc, optim_status=str(first.get("optim_status", "")),
             )
+            row.update(meta)
+            if prices is not None:       # prețurile trimise la EMHASS pentru slotul curent, pentru urmărire (nu intră în scor)
+                row["sent_import_price"] = runtime["load_cost_forecast"][0]
+                row["sent_export_price"] = runtime["prod_price_forecast"][0]
             chain.state["soc"] = row["soc_end"]
             chain.state["curtail"] = latch
+            if on_slot:
+                on_slot(chain.state, slots[0], row)
         day = datetime.fromtimestamp(s, timezone.utc).astimezone(ZoneInfo(tz)).date().isoformat()
         row["day_local"] = day
         row.update(row_extra or {})

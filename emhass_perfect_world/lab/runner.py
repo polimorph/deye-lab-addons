@@ -9,7 +9,7 @@ from importlib.metadata import version
 
 from .archive import SlotArchive
 from .ha import HA
-from . import adapter, experiments, perfect, probe, publish, solve_probe
+from . import adapter, experiments, perfect, probe, publish, solve_probe, variants, variants_probe
 from .schema import SchemaError, normalize_slot
 
 OPTS_PATH = os.environ.get("LAB_OPTIONS", "/data/options.json")
@@ -20,6 +20,7 @@ DEFAULTS = {
     "backfill_days": 10,
     "chain_start": "2026-11-04T15:15:00+02:00",
     "chain_every_seconds": 300,
+    "variants_budget_seconds": 240,
     "log_level": "info",
 }
 
@@ -182,6 +183,45 @@ def experiments_entity():
     return "sensor.emhass_perfect_world_experiments"
 
 
+def variants_entity():
+    return "sensor.emhass_perfect_world_variants"
+
+
+def _loss(ha):
+    try:
+        return float(ha.state(publish.LOSS_ENTITY)["attributes"].get("loss_kwh_per_slot", publish.DEFAULT_LOSS))
+    except Exception:  # noqa: BLE001
+        return publish.DEFAULT_LOSS
+
+
+def run_variants(ha, opts, archive, tz, emhass_version):
+    """Variantele B (prețuri contractuale), doar laborator. Buget de timp pe ciclu: captura sloturilor nu trebuie ratată."""
+    budget = int(opts["variants_budget_seconds"])
+    if budget <= 0:
+        return 0
+    return variants.run_variants(opts["data_dir"], archive, chain_start(opts, archive), tz, emhass_version, _loss(ha),
+                                 budget_s=budget, log=log)
+
+
+def publish_variants(ha, archive, main_chain, tz, emhass_version, opts):
+    by_epoch = {r["slot_start_epoch"]: r for d in archive.days() for r in archive.read_day(d)}
+    main_rows = [r for d in archive.days() for r in main_chain.read_slots(d)]
+    vrows = []
+    for v in variants.VARIANTS:
+        ch = perfect.Chain(variants.chain_dir(opts["data_dir"], v["id"]))
+        vrows.append((v, [r for d in archive.days() for r in ch.read_slots(d)]))
+    s = variants.summarize_variants(main_rows, vrows, by_epoch, _loss(ha), emhass_version, tz)
+    base_attrs = {"friendly_name": "EMHASS Perfect World · variante B (contract)", "icon": "mdi:flask-outline"}
+    if s is None:
+        ha.post_state(variants_entity(), "unknown", dict(base_attrs, status="WAITING_FULL_HORIZON", emhass_version=emhass_version))
+        return None
+    publish.write_experiments(os.path.join(opts["data_dir"], "variants"), s)
+    attrs = variants.flatten(s)
+    attrs.update(base_attrs, unit_of_measurement="sloturi", status="OK")
+    ha.post_state(variants_entity(), str(s["slots_counted"]), attrs)
+    return s
+
+
 def chain_selftest(opts, archive, tz, emhass_version):
     """Autotest unic pe dimineața de 04.11 (orizont acoperit): lanț separat în data_dir/selftest, comparat cu lumea reală."""
     root = os.path.join(opts["data_dir"], "selftest")
@@ -244,6 +284,7 @@ def published_entities_missing(ha, chain):
     names = [publish.ENTITY]
     if chain.state is not None:  # senzorul de experimente există doar după primul rezultat al lanțului
         names.append(experiments_entity())
+        names.append(variants_entity())
     return any(not ha.exists(n) for n in names)
 
 
@@ -272,6 +313,10 @@ def main():
     if solve_probe.needs_run(root):
         rep = solve_probe.run(root, tz)
         log.info("solve_probe: ok=%s %s", rep.get("ok"), rep.get("error", ""))
+    if variants_probe.needs_run(root):
+        rep = variants_probe.run(root)
+        log.info("variants_probe: ok=%s min_runtime_respectat=%s %s", rep.get("ok"), rep.get("runtime_soc_min_honored"),
+                 rep.get("error", ""))
     try:
         chain_selftest(opts, archive, tz, emhass_version)
     except Exception as exc:  # noqa: BLE001
@@ -296,6 +341,11 @@ def main():
                     publish_experiments(ha, archive, chain, tz, emhass_version, opts)
                 except Exception as exc:  # noqa: BLE001 — experimentele nu trebuie să afecteze lanțul principal
                     log.warning("experimente: %r", exc)
+                try:
+                    run_variants(ha, opts, archive, tz, emhass_version)
+                    publish_variants(ha, archive, chain, tz, emhass_version, opts)
+                except Exception as exc:  # noqa: BLE001 — variantele B sunt doar laborator
+                    log.warning("variante: %r", exc)
         try:
             st = ha.state(opts["capture_entity"])
             if ingest(archive, st["state"], st.get("attributes", {}), tz):
