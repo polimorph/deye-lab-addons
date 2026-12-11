@@ -177,7 +177,10 @@ class Chains(unittest.TestCase):
         v3 = variants.VARIANTS[3]
         self.assertEqual(v3["config"], {"battery_soc_deficit_threshold": 0.30, "battery_soc_surplus_threshold": 0.90})
         self.assertEqual(v3["soc_final"], 0.0)
-        self.assertEqual([v["id"] for v in variants.VARIANTS], ["v0", "v1", "v2", "v3"])
+        self.assertEqual([v["id"] for v in variants.VARIANTS], ["v0", "v1", "v2", "v3", "v3b"])
+        v3b = variants.VARIANTS[4]
+        self.assertEqual(v3b["soc_final"], 0.10)
+        self.assertEqual(v3b["config"]["battery_soc_final_reward_factor"], 1.0)
 
 
 class Summary(unittest.TestCase):
@@ -195,7 +198,7 @@ class Summary(unittest.TestCase):
             self.assertEqual(s["slots_counted"], 8)
             self.assertEqual(s["v0_parity"]["mismatch"], 0)
             self.assertAlmostEqual(s["variants"]["v0"]["settle_delta_vs_v0_ron"], 0.0)
-            self.assertEqual(set(s["variants"]), {"v0", "v1", "v2", "v3"})
+            self.assertEqual(set(s["variants"]), {"v0", "v1", "v2", "v3", "v3b"})
             self.assertIn("2026-11", s["by_month_settle_cost_ron"])
             a = variants.flatten(s)
             self.assertIn("v3_settle_delta_vs_stock_ron", a)

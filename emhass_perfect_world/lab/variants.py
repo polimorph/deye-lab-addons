@@ -31,6 +31,13 @@ VARIANTS = (
     {"id": "v3", "label": "V3 · V1 + soc_final 0 (→0,10), prag deficit 0,30, prag surplus 0,90", "import_mode": CONTRACT,
      "export_mode": CONTRACT, "cycling": 0.0, "soc_final": 0.0,
      "config": {"battery_soc_deficit_threshold": 0.30, "battery_soc_surplus_threshold": 0.90}},
+    # V3b: ca V3, dar „fără țintă” real la capătul orizontului: soc_final = minim (0,10) și recompensă pozitivă pentru energia
+    # rămasă (factor 1,0 × prețul de import din ultimul slot, EMHASS 0.20). Fără recompensă, EMHASS penalizează și depășirea țintei,
+    # deci V3 golește bateria la 10 % la capătul fiecărui orizont (care se scurtează spre miezul nopții).
+    {"id": "v3b", "label": "V3b · V3 cu soc_final 0,10 și recompensă de capăt 1,0 (fără țintă efectivă)", "import_mode": CONTRACT,
+     "export_mode": CONTRACT, "cycling": 0.0, "soc_final": 0.10,
+     "config": {"battery_soc_deficit_threshold": 0.30, "battery_soc_surplus_threshold": 0.90,
+                "battery_soc_final_reward_factor": 1.0}},
 )
 
 
